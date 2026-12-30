@@ -4,6 +4,7 @@ import {
   deleteMemo, isEmpty, displayTitle, remainingCount, listMemos,
 } from './memo.js';
 import { openStore } from './store.js';
+import { exportBackup, parseBackup, mergeBackup } from './backup.js';
 import { createSaver } from './saver.js';
 import { keepUnsaved, readUnsaved } from './rescue.js';
 
@@ -12,6 +13,8 @@ const main = $('#main');
 const banner = $('#banner');
 const toast = $('#toast');
 const newDialog = $('#new-dialog');
+const menuDialog = $('#menu-dialog');
+const importFile = $('#import-file');
 
 const memos = new Map();
 const unsaved = new Set(); // まだ何も書かれていない新規メモのid
@@ -75,6 +78,11 @@ function showBanner(message) {
   banner.hidden = false;
 }
 
+function openDialog(dialog) {
+  dialog.returnValue = '';
+  dialog.showModal();
+}
+
 // ---- 一覧 ----
 
 function renderList() {
@@ -85,7 +93,8 @@ function renderList() {
         id: 'search', type: 'search', placeholder: '検索', value: view.query, 'aria-label': '検索',
         oninput: e => { view.query = e.target.value; renderRows(); },
       }),
-      el('button', { id: 'new', className: 'primary', textContent: '+ 新規', onclick: () => { newDialog.returnValue = ''; newDialog.showModal(); } })),
+      el('button', { id: 'new', className: 'primary', textContent: '+ 新規', onclick: () => openDialog(newDialog) }),
+      el('button', { id: 'menu', textContent: '⋯', 'aria-label': 'メニュー', onclick: () => openDialog(menuDialog) })),
     el('div', { className: 'bar' }, ...filters.map(([key, label]) => el('button', {
       textContent: label, 'data-filter': key, 'aria-pressed': view.filter === key,
       onclick: () => {
@@ -124,6 +133,38 @@ newDialog.addEventListener('close', () => {
   memos.set(memo.id, memo);
   unsaved.add(memo.id);
   location.hash = `#/memo/${memo.id}`;
+});
+
+// ---- バックアップ ----
+
+menuDialog.querySelector('#export').addEventListener('click', exportFile);
+// ファイル選択は、タップした処理の中で開かないとブラウザに止められる。
+menuDialog.querySelector('#import').addEventListener('click', () => importFile.click());
+
+async function exportFile() {
+  await saver.flush();
+  const now = new Date();
+  const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+  const url = URL.createObjectURL(new Blob([exportBackup([...memos.values()])], { type: 'application/json' }));
+  el('a', { href: url, download: `memo-backup-${day}.json` }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+importFile.addEventListener('change', async () => {
+  const [file] = importFile.files;
+  if (!file) return;
+  try {
+    const incoming = parseBackup(await file.text());
+    await saver.flush();
+    const changed = mergeBackup([...memos.values()], incoming);
+    await store.putMany(changed);
+    for (const memo of changed) memos.set(memo.id, memo);
+    render();
+    showToast(`${changed.length}件を取り込みました`);
+  } catch {
+    showToast('読み込めませんでした。メモは変更していません');
+  }
+  importFile.value = '';
 });
 
 // ---- 編集 ----

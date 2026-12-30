@@ -182,3 +182,44 @@ test('長い文字でも、スマホとPCの幅で横にはみ出さない', asy
     assert.ok(await fits(), `一覧 ${width}`);
   }
 });
+
+const chooseFile = content => page.run(`(() => {
+  const input = document.querySelector('#import-file');
+  const data = new DataTransfer();
+  data.items.add(new File([${JSON.stringify(content)}], 'b.json'));
+  input.files = data.files;
+  input.dispatchEvent(new Event('change'));
+})()`);
+
+test('書き出したファイルで、削除したメモが戻る。同じファイルを続けて選べる', async () => {
+  await newMemo('note');
+  await page.type('#title', '大事');
+  await back();
+  await page.run(`URL.createObjectURL = blob => { window.__blob = blob; return '#/'; };
+    HTMLAnchorElement.prototype.click = function () { window.__name = this.download; }`);
+  await page.click('#menu');
+  await page.click('#export');
+  await page.until('!!window.__blob');
+  assert.match(await page.run('window.__name'), /^memo-backup-\d{4}-\d{2}-\d{2}\.json$/);
+  const backup = await page.run('window.__blob.text()');
+  await page.run('delete HTMLAnchorElement.prototype.click');
+  await page.click('.row');
+  await page.click('#delete');
+  await page.until('!!document.querySelector("#list")');
+  assert.deepEqual(await all('.row'), []);
+  await chooseFile(backup);
+  await page.until(`document.querySelector('#toast').innerText.includes('1件を取り込みました')`);
+  assert.deepEqual(await all('.row'), ['大事']);
+  assert.equal(await page.run(`document.querySelector('#import-file').value`), '');
+  await reload();
+  assert.deepEqual(await all('.row'), ['大事']);
+});
+
+test('壊れたファイルでは何も変わらない', async () => {
+  await newMemo('note');
+  await page.type('#title', 'a');
+  await back();
+  await chooseFile('{"memos":[{}]}');
+  await page.until(`document.querySelector('#toast').innerText.includes('読み込めませんでした。メモは変更していません')`);
+  assert.deepEqual(await all('.row'), ['a']);
+});

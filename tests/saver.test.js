@@ -83,4 +83,8 @@ test('まだ保存できていない内容を、保存中のものも含めて�
   finish();
   await first;
   assert.deepEqual(s.unsaved(), [{ id: 'a', title: '2' }]);
+  const second = s.flush(); // 残ったタイマーを片付ける
+  await Promise.resolve();
+  finish();
+  await second;
 });

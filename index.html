@@ -19,5 +19,13 @@
       <button class="quiet" value="">キャンセル</button>
     </form>
   </dialog>
+  <dialog id="menu-dialog" aria-label="メニュー">
+    <form method="dialog">
+      <button id="export" value="export">バックアップを書き出し</button>
+      <button id="import" value="import">バックアップを読み込み</button>
+      <button class="quiet" value="">キャンセル</button>
+    </form>
+  </dialog>
+  <input id="import-file" type="file" accept=".json,application/json" hidden>
 </body>
 </html>
