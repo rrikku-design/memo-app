@@ -4,8 +4,9 @@
   "type": "module",
   "scripts": {
     "test": "node --test \"tests/*.test.js\"",
-    "test:ui": "node --test tests/browser/ui.mjs",
-    "start": "node tools/serve.mjs"
+    "test:ui": "node --test tests/browser/ui.mjs tests/browser/sync.mjs",
+    "start": "node tools/serve.mjs",
+    "stamp": "node tools/stamp.mjs"
   },
   "devDependencies": {
     "fake-indexeddb": "^6.2.9"

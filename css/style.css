@@ -74,6 +74,9 @@ input[type="text"], input[type="search"], textarea {
 .bar .space { flex: 1; }
 .empty { margin: 48px 0; text-align: center; color: var(--muted); }
 
+#sync { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: .875rem; }
+#sync:empty { display: none; }
+
 #list, #items { margin: 0; padding: 0; list-style: none; }
 #list li, .item { border-bottom: 1px solid var(--line); }
 .row {

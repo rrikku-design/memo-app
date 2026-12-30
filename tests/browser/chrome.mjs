@@ -28,6 +28,7 @@ export async function launch() {
 
   let nextId = 0;
   const waiting = new Map();
+  const listeners = new Map();
   const errors = [];
   ws.onmessage = ({ data }) => {
     const msg = JSON.parse(data);
@@ -35,6 +36,7 @@ export async function launch() {
       const d = msg.params.exceptionDetails;
       errors.push(d.exception?.description ?? d.text);
     }
+    listeners.get(msg.method)?.(msg.params);
     const w = waiting.get(msg.id);
     if (!w) return;
     waiting.delete(msg.id);
@@ -54,6 +56,7 @@ export async function launch() {
 
   const page = {
     send,
+    on: (method, fn) => listeners.set(method, fn),
     errors,
     async run(expression) {
       const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true });

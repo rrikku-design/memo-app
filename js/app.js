@@ -3,7 +3,10 @@ import {
   createMemo, updateMemo, addItem, toggleItem, removeItem, clearDone,
   deleteMemo, isEmpty, displayTitle, remainingCount, listMemos,
 } from './memo.js';
+import { createAuth } from './auth.js';
+import { createDrive } from './drive.js';
 import { openStore } from './store.js';
+import { createSync } from './sync.js';
 import { exportBackup, parseBackup, mergeBackup } from './backup.js';
 import { createSaver } from './saver.js';
 import { keepUnsaved, readUnsaved, dropSaved, keepDraft, readDraft } from './rescue.js';
@@ -63,9 +66,14 @@ function commitDraft(id) {
 function receive(incoming) {
   const newer = incoming.filter(m => !memos.has(m.id) || m.updatedAt > memos.get(m.id).updatedAt);
   if (newer.length === 0) return;
-  for (const memo of newer) memos.set(memo.id, memo);
+  show(newer);
+}
+
+// メモを画面に反映する。入力中の欄は、値が変わったときだけ書き換える。
+function show(changed) {
+  for (const memo of changed) memos.set(memo.id, memo);
   if (!openId) renderRows();
-  else if (newer.some(m => m.id === openId)) refreshEditor(memos.get(openId));
+  else if (changed.some(m => m.id === openId)) refreshEditor(memos.get(openId));
 }
 
 async function catchUp() {
@@ -130,7 +138,7 @@ function renderList() {
         oninput: e => { view.query = e.target.value; renderRows(); },
       }),
       el('button', { id: 'new', className: 'primary', textContent: '+ 新規', onclick: () => openDialog(newDialog) }),
-      el('button', { id: 'menu', textContent: '⋯', 'aria-label': 'メニュー', onclick: () => openDialog(menuDialog) })),
+      el('button', { id: 'menu', textContent: '⋯', 'aria-label': 'メニュー', onclick: openMenu })),
     el('div', { className: 'bar' }, ...filters.map(([key, label]) => el('button', {
       textContent: label, 'data-filter': key, 'aria-pressed': view.filter === key,
       onclick: () => {
@@ -139,7 +147,9 @@ function renderList() {
         renderRows();
       },
     }))),
+    el('div', { id: 'sync', role: 'status' }),
     el('ul', { id: 'list' }));
+  renderSync();
   renderRows();
 }
 
@@ -197,12 +207,111 @@ importFile.addEventListener('change', async () => {
     channel.postMessage(changed);
     for (const memo of changed) memos.set(memo.id, memo);
     render();
+    scheduleSync();
     showToast(`${changed.length}件を取り込みました`);
   } catch {
     showToast('読み込めませんでした。メモは変更していません');
   }
   importFile.value = '';
 });
+
+// ---- Googleドライブ同期 ----
+
+const SYNC_ON = 'memo-app-sync-on';
+const SYNC_DELAY = 3000;
+const isSyncOn = () => localStorage.getItem(SYNC_ON) !== null;
+const auth = createAuth({ storage: localStorage });
+const fromSync = new WeakSet(); // 同期で届いたメモ。保存しても、もう一度同期する必要はない
+let syncStatus = null;
+let syncTimer;
+let baseStore;
+
+const openBase = () => {
+  baseStore ??= openStore('memo-app-sync').catch(error => { baseStore = null; throw error; });
+  return baseStore;
+};
+
+const sync = createSync({
+  auth,
+  drive: createDrive({ getToken: auth.token }),
+  getLocal: () => [...memos.values()].filter(m => !unsaved.has(m.id)),
+  async applyLocal(changed) {
+    if (changed.length === 0) return;
+    for (const memo of changed) {
+      fromSync.add(memo);
+      saver.schedule(memo);
+    }
+    show(changed);
+    await saver.flush();
+    if (saver.unsaved().some(m => fromSync.has(m))) throw new Error('端末に保存できませんでした');
+  },
+  baseStore: {
+    getAll: async () => (await openBase()).getAll(),
+    putMany: async synced => (await openBase()).putMany(synced),
+  },
+  onStatus(status) {
+    syncStatus = status;
+    if (status.state === 'reconnect') auth.preload();
+    renderSync();
+  },
+});
+
+function syncNow() {
+  clearTimeout(syncTimer);
+  if (saver && isSyncOn()) sync.run();
+}
+
+function scheduleSync() {
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(syncNow, SYNC_DELAY);
+}
+
+async function connectSync() {
+  try {
+    await auth.connect();
+  } catch (error) {
+    showToast(error.message);
+    return;
+  }
+  localStorage.setItem(SYNC_ON, '1');
+  syncNow();
+}
+
+function stopSync() {
+  localStorage.removeItem(SYNC_ON);
+  auth.forget();
+  renderSync();
+  showToast('同期をやめました。メモとドライブのファイルは残っています');
+}
+
+function renderSync() {
+  const box = $('#sync');
+  if (!box) return;
+  if (!syncStatus || !isSyncOn()) {
+    box.replaceChildren();
+    return;
+  }
+  const { state, at, message } = syncStatus;
+  if (state === 'reconnect') {
+    box.replaceChildren('Googleとの接続が切れています',
+      el('button', { id: 'reconnect', textContent: '再接続', onclick: connectSync }));
+    return;
+  }
+  const time = at && new Date(at).toLocaleTimeString('ja-JP', { hour: 'numeric', minute: '2-digit' });
+  box.textContent = { syncing: '同期中…', synced: `同期済み ${time}`, offline: 'オフライン（つながると同期します）', error: message }[state];
+}
+
+function openMenu() {
+  menuDialog.querySelector('#sync-connect').hidden = isSyncOn();
+  menuDialog.querySelector('#sync-now').hidden = !isSyncOn();
+  menuDialog.querySelector('#sync-stop').hidden = !isSyncOn();
+  openDialog(menuDialog);
+}
+
+menuDialog.querySelector('#sync-connect').addEventListener('click', connectSync);
+menuDialog.querySelector('#sync-now').addEventListener('click', syncNow);
+menuDialog.querySelector('#sync-stop').addEventListener('click', stopSync);
+window.addEventListener('online', syncNow);
 
 // ---- 編集 ----
 
@@ -240,9 +349,10 @@ function refreshEditor(memo) {
     render();
     return;
   }
-  $('#title').value = memo.title;
+  const update = (field, value) => { if (field.value !== value) field.value = value; };
+  update($('#title'), memo.title);
   $('#pin').setAttribute('aria-pressed', memo.pinned);
-  if (memo.type === 'note') $('#body').value = memo.body;
+  if (memo.type === 'note') update($('#body'), memo.body);
   else renderItems(memo.id);
 }
 
@@ -367,7 +477,7 @@ function saveBeforeHide() {
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') saveBeforeHide();
-  else if (saver) catchUp();
+  else if (saver) catchUp().then(syncNow);
 });
 window.addEventListener('pagehide', saveBeforeHide);
 
@@ -387,6 +497,7 @@ async function start() {
       banner.hidden = true;
       dropSaved(localStorage, saved);
       channel.postMessage(saved);
+      if (!saved.every(m => fromSync.has(m))) scheduleSync();
     },
   });
   dropSaved(localStorage, [...memos.values()]);
@@ -396,6 +507,7 @@ async function start() {
   if (draft && !location.hash.endsWith(draft.id)) commitDraft(draft.id);
   channel.onmessage = event => receive(event.data);
   render();
+  syncNow();
 }
 
 start();
