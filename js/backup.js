@@ -11,7 +11,7 @@ export function exportBackup(memos, now = Date.now()) {
 export function parseBackup(text) {
   const data = JSON.parse(text);
   if (data?.app !== APP || data.version !== VERSION || !Array.isArray(data.memos)
-    || !data.memos.every(isMemo)) {
+    || !data.memos.every(m => isMemo(m))) {
     throw new Error('メモアプリのバックアップではありません');
   }
   return data.memos;
@@ -35,7 +35,7 @@ export function mergeBackup(current, incoming, now = Date.now()) {
 
 const isId = value => typeof value === 'string' && value !== '';
 
-function isMemo(m) {
+export function isMemo(m, { allowDeleted = false } = {}) {
   return m !== null && typeof m === 'object'
     && isId(m.id)
     && (m.type === 'shopping' || m.type === 'note')
@@ -45,7 +45,7 @@ function isMemo(m) {
     && typeof m.pinned === 'boolean'
     && Number.isFinite(m.createdAt)
     && Number.isFinite(m.updatedAt)
-    && m.deletedAt === null;
+    && (m.deletedAt === null || (allowDeleted && Number.isFinite(m.deletedAt)));
 }
 
 function isItem(i) {
