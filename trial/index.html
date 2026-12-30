@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>同期の試験</title>
+  <link rel="stylesheet" href="../css/style.css">
+  <style>
+    #main button { width: 100%; }
+    #log { margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card);
+      font: 14px/1.6 inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+    #log:empty { display: none; }
+  </style>
+  <script type="module" src="trial.js"></script>
+</head>
+<body>
+  <main id="main">
+    <div class="bar"><a href="../">‹ メモに戻る</a></div>
+    <strong>Googleドライブ同期の試験</strong>
+    <span>試験用のファイルだけを使います。メモの中身は送りません。</span>
+    <button id="login" class="primary" disabled>1. ログイン（2回目以降は再接続）</button>
+    <button id="write" disabled>2. この端末から書き込む</button>
+    <button id="read" disabled>3. ドライブから読み取る</button>
+    <button id="clean" disabled>4. 試験用のファイルを消す</button>
+    <pre id="log" role="status"></pre>
+  </main>
+</body>
+</html>

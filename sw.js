@@ -1,7 +1,7 @@
 // アプリのファイルを端末に置き、オフラインでも開けるようにする。
 // ファイルを変えて公開するときは、CACHEの番号を上げる。
 const PREFIX = 'memo-app-';
-const CACHE = `${PREFIX}v1`;
+const CACHE = `${PREFIX}v2`;
 const FILES = [
   './',
   './index.html',
