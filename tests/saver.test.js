@@ -65,6 +65,7 @@ test('保存は同時に走らず、flushは後から入った内容の保存ま
   }, { delay: 10000 });
   s.schedule({ id: 'a', title: '1' });
   s.flush();
+  await Promise.resolve(); // 1つ目の保存が始まるのを待つ
   s.schedule({ id: 'a', title: '2' });
   await s.flush();
   assert.deepEqual(saved, ['1', '2']);
