@@ -334,3 +334,7 @@ async function start() {
 }
 
 start();
+
+// どちらも使えなくても、アプリは動く。
+navigator.serviceWorker?.register('sw.js').catch(() => {});
+navigator.storage?.persist?.().catch(() => {});

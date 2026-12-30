@@ -223,3 +223,18 @@ test('壊れたファイルでは何も変わらない', async () => {
   await page.until(`document.querySelector('#toast').innerText.includes('読み込めませんでした。メモは変更していません')`);
   assert.deepEqual(await all('.row'), ['a']);
 });
+
+test('一度開けば、サーバーが止まっていても開いて編集できる', async () => {
+  await page.until(`navigator.serviceWorker.getRegistration().then(r => r?.active?.state === 'activated')`);
+  await newMemo('note');
+  await page.type('#title', 'オフ');
+  await back();
+  server.close();
+  server.closeAllConnections();
+  await reload();
+  assert.deepEqual(await all('.row'), ['オフ']);
+  await page.click('.row');
+  await page.type('#body', '編集');
+  await reload();
+  assert.equal(await page.run('document.querySelector("#body").value'), '編集');
+});

@@ -44,6 +44,10 @@ export async function launch() {
     nextId += 1;
     waiting.set(nextId, { resolve, reject });
     ws.send(JSON.stringify({ id: nextId, method, params }));
+    const id = nextId;
+    setTimeout(() => {
+      if (waiting.delete(id)) reject(new Error(`応答なし: ${method} ${params.expression ?? ''}`));
+    }, 5000).unref();
   });
   await send('Page.enable');
   await send('Runtime.enable');
