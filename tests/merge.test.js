@@ -99,3 +99,12 @@ test('内容の比較では日時を見ない', () => {
   assert.equal(sameContent(m, toggleItem(m, m.items[0].id, 9)), false);
   assert.equal(sameContent(m, { ...m, deletedAt: 1 }), false);
 });
+
+test('書き込みに失敗して合わせ直しても、別メモは増えない', () => {
+  const base = updateMemo(createMemo('note', 1), { body: 'a' }, 2);
+  const remote = updateMemo(base, { body: '別' }, 10);
+  const first = mergeAll([base], [updateMemo(base, { body: '端末' }, 20)], [remote], 30);
+  assert.equal(first.memos.length, 2);
+  const again = mergeAll([base], first.memos, [remote], 40);
+  assert.deepEqual([again.memos, again.toLocal], [first.memos, []]);
+});

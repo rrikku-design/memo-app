@@ -33,9 +33,9 @@ function fakeFetch(...responses) {
 const json = (value, status = 200) => new Response(JSON.stringify(value), { status });
 
 test('自分のファイルを名前で探し、作成が古い順に返す', async () => {
-  const { fetch, calls } = fakeFetch(json({ files: [{ id: 'a', version: '3' }] }));
+  const { fetch, calls } = fakeFetch(json({ files: [{ id: 'a' }] }));
   const drive = createDrive({ getToken: () => 'T', fetch });
-  assert.deepEqual(await drive.list(), [{ id: 'a', version: '3' }]);
+  assert.deepEqual(await drive.list(), [{ id: 'a' }]);
   const [{ url, headers }] = calls;
   assert.equal(url.origin + url.pathname, 'https://www.googleapis.com/drive/v3/files');
   assert.equal(url.searchParams.get('q'), "name = 'memo-app-data.json' and trashed = false");
@@ -43,24 +43,22 @@ test('自分のファイルを名前で探し、作成が古い順に返す', as
   assert.equal(headers.Authorization, 'Bearer T');
 });
 
-test('読み取り、版の確認、更新、作成、ゴミ箱への移動', async () => {
-  const { fetch, calls } = fakeFetch(new Response('中身'), json({ version: '4' }), json({}), json({}), json({}));
+test('読み取り、更新、作成、ゴミ箱への移動', async () => {
+  const { fetch, calls } = fakeFetch(new Response('中身'), json({}), json({}), json({}));
   const drive = createDrive({ getToken: () => 'T', fetch });
   assert.equal(await drive.read('a'), '中身');
-  assert.equal(await drive.version('a'), '4');
   await drive.update('a', '新');
   await drive.create('初');
   await drive.trash('b');
   assert.deepEqual(calls.map(c => [c.method ?? 'GET', c.url.pathname, c.url.search]), [
     ['GET', '/drive/v3/files/a', '?alt=media'],
-    ['GET', '/drive/v3/files/a', '?fields=version'],
     ['PATCH', '/upload/drive/v3/files/a', '?uploadType=media'],
     ['POST', '/upload/drive/v3/files', '?uploadType=multipart'],
     ['PATCH', '/drive/v3/files/b', ''],
   ]);
-  assert.equal(calls[2].body, '新');
-  assert.match(calls[3].body, /"name":"memo-app-data.json"[\s\S]*初/);
-  assert.deepEqual(JSON.parse(calls[4].body), { trashed: true });
+  assert.equal(calls[1].body, '新');
+  assert.match(calls[2].body, /"name":"memo-app-data.json"[\s\S]*初/);
+  assert.deepEqual(JSON.parse(calls[3].body), { trashed: true });
 });
 
 test('ブラウザの古い控えを使わず、毎回ドライブに聞く', async () => {

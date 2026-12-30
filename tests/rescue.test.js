@@ -2,15 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMemo, updateMemo } from '../js/memo.js';
 import { keepUnsaved, readUnsaved, dropSaved, keepDraft, readDraft } from '../js/rescue.js';
-
-function fakeStorage() {
-  const data = new Map();
-  return {
-    getItem: k => data.get(k) ?? null,
-    setItem: (k, v) => data.set(k, v),
-    removeItem: k => data.delete(k),
-  };
-}
+import { fakeStorage } from './fakes.js';
 
 test('控えた内容のうち、保存済みより新しいものだけを返す', () => {
   const storage = fakeStorage();

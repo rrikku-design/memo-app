@@ -62,12 +62,11 @@ export function createDrive({ getToken, fetch = globalThis.fetch.bind(globalThis
   return {
     async list() {
       const query = new URLSearchParams({
-        q: `name = '${NAME}' and trashed = false`, orderBy: 'createdTime', fields: 'files(id,version)',
+        q: `name = '${NAME}' and trashed = false`, orderBy: 'createdTime', fields: 'files(id)',
       });
       return (await json(await call(`${FILES}?${query}`))).files;
     },
     read: async id => body(await call(`${FILES}/${id}?alt=media`)),
-    version: async id => (await json(await call(`${FILES}/${id}?fields=version`))).version,
     async update(id, text) {
       await call(`${UPLOAD}/${id}?uploadType=media`, { method: 'PATCH', headers: JSON_TYPE, body: text });
     },

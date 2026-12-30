@@ -12,7 +12,9 @@ export function mergeAll(base, local, remote, now = Date.now()) {
   const [bases, locals, remotes] = [base, local, remote].map(index);
   const memos = [];
   for (const id of new Set([...locals.keys(), ...remotes.keys()])) {
-    memos.push(...mergeOne(bases.get(id), locals.get(id), remotes.get(id), now));
+    const [memo, ...copies] = mergeOne(bases.get(id), locals.get(id), remotes.get(id), now);
+    // 前に作った別メモ（消したものも含む）は、作り直さない。
+    memos.push(memo, ...copies.filter(c => !locals.has(c.id) && !remotes.has(c.id)));
   }
   const differsFrom = side => m => !side.has(m.id) || !sameContent(m, side.get(m.id));
   return {
