@@ -78,7 +78,7 @@ test('前回の記録がなくても、同じ買い物メモの品目は両方�
 });
 
 test('端末に保存する内容は、必ず端末側より新しい日時になる', () => {
-  const base = updateMemo(createMemo('note', 1000), {}, 1000);
+  const base = createMemo('note', 1000);
   const remote = { ...base, body: 'b', updatedAt: 1000 };
   const { toLocal: [m] } = mergeAll([base], [base], [remote], 5);
   assert.deepEqual([m.body, m.updatedAt], ['b', 1001]);

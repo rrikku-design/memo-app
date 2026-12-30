@@ -10,6 +10,7 @@ const FILES = [
   './js/app.js',
   './js/backup.js',
   './js/memo.js',
+  './js/merge.js',
   './js/rescue.js',
   './js/saver.js',
   './js/store.js',
