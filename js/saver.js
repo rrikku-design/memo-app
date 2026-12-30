@@ -7,7 +7,7 @@ export function createSaver(putMany, { delay = 300, onError = () => {}, onSaved 
   let queue = Promise.resolve();
 
   async function write() {
-    if (pending.size === 0) return;
+    if (pending.size === 0) return true;
     writing = pending;
     pending = new Map();
     const batch = [...writing.values()];
@@ -19,9 +19,10 @@ export function createSaver(putMany, { delay = 300, onError = () => {}, onSaved 
       pending = new Map([...writing, ...pending]);
       writing = new Map();
       onError(error);
-      return;
+      return false;
     }
     onSaved(batch);
+    return true;
   }
 
   function flush() {

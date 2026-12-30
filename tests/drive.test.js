@@ -81,3 +81,9 @@ test('許可がなければ、通信せずに知らせる', async () => {
   await assert.rejects(createDrive({ getToken: () => null, fetch }).list(), kind('auth'));
   assert.equal(calls.length, 0);
 });
+
+test('応答がないまま待ち続けない', async () => {
+  const { fetch, calls } = fakeFetch(new Response(''));
+  await createDrive({ getToken: () => 'T', fetch }).read('a');
+  assert.ok(calls[0].signal instanceof AbortSignal);
+});

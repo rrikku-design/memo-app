@@ -106,5 +106,6 @@ test('書き込みに失敗して合わせ直しても、別メモは増えな�
   const first = mergeAll([base], [updateMemo(base, { body: '端末' }, 20)], [remote], 30);
   assert.equal(first.memos.length, 2);
   const again = mergeAll([base], first.memos, [remote], 40);
-  assert.deepEqual([again.memos, again.toLocal], [first.memos, []]);
+  const text = ms => ms.map(m => [m.id, m.title, m.body]);
+  assert.deepEqual([text(again.memos), again.toLocal], [text(first.memos), []]);
 });

@@ -88,3 +88,13 @@ test('まだ保存できていない内容を、保存中のものも含めて�
   finish();
   await second;
 });
+
+test('flushは、保存できたかどうかを返す', async () => {
+  let fail = true;
+  const s = createSaver(async () => { if (fail) throw new Error('x'); }, { delay: 10000 });
+  assert.equal(await s.flush(), true);
+  s.schedule({ id: 'a' });
+  assert.equal(await s.flush(), false);
+  fail = false;
+  assert.equal(await s.flush(), true);
+});

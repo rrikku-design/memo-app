@@ -161,3 +161,44 @@ test('壊れたファイルでは、メモを変えずに知らせる', async ()
   await status('ドライブのファイルを読み取れません');
   assert.deepEqual([await all('.row'), google.files[0].text], [['a'], '{']);
 });
+
+test('削除した直後に別の端末の変更で復活したら、「元に戻す」で上書きしない', async () => {
+  await newMemo('shopping');
+  await page.type('#item-name', '牛乳');
+  await page.enter();
+  await back();
+  await connect();
+  await page.click('.row');
+  await page.click('#delete');
+  await page.until('!!document.querySelector("#list")');
+  google.edit(m => ({ ...m, updatedAt: m.updatedAt + 1, items: [...m.items, { id: 'x', name: '卵', done: false }] }));
+  await comeBack();
+  await page.until(`document.querySelector('.row')?.innerText.includes('残り2件')`);
+  await page.click('#toast button');
+  assert.match((await all('.row')).join(), /残り2件/);
+});
+
+test('開いているメモが別の端末で削除されても、書きかけの品名を残す', async () => {
+  await newMemo('shopping');
+  await page.type('#item-name', '牛乳');
+  await page.enter();
+  await back();
+  await connect();
+  await page.click('.row');
+  await page.type('#item-name', 'たまご');
+  google.edit(m => ({ ...m, updatedAt: m.updatedAt + 1000, deletedAt: Date.now(), items: [], title: '' }));
+  await comeBack();
+  await page.until(`document.querySelectorAll('.item').length === 2`);
+  assert.deepEqual(await all('.item-name'), ['牛乳', 'たまご']);
+  await driveHas(([m]) => m.deletedAt === null && m.items.length === 2);
+});
+
+test('書いてすぐ画面を離れても、待たずに同期する', async () => {
+  await connect();
+  await newMemo('note');
+  await page.type('#title', 'すぐ閉じる');
+  await page.run(`Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'))`);
+  await page.run('new Promise(r => setTimeout(r, 1000))');
+  assert.equal(google.memos()[0]?.title, 'すぐ閉じる');
+});

@@ -7,6 +7,13 @@ const content = m => JSON.stringify([
 
 export const sameContent = (a, b) => content(a) === content(b);
 
+// 前回同期した内容より日時が古いものは、書き込みの重なりなどで巻き戻ったとみなし、前回の内容に戻す。
+// これが成り立つように、書き込む内容の日時は、必ず置き換える内容より新しくする（mergeOne）。
+export function undoRollback(base, memos) {
+  const bases = new Map(base.map(m => [m.id, m]));
+  return memos.map(m => (m.updatedAt < bases.get(m.id)?.updatedAt ? bases.get(m.id) : m));
+}
+
 export function mergeAll(base, local, remote, now = Date.now()) {
   const index = memos => new Map(memos.map(m => [m.id, m]));
   const [bases, locals, remotes] = [base, local, remote].map(index);
@@ -19,7 +26,9 @@ export function mergeAll(base, local, remote, now = Date.now()) {
   const differsFrom = side => m => !side.has(m.id) || !sameContent(m, side.get(m.id));
   return {
     memos,
-    toLocal: memos.filter(differsFrom(locals)),
+    // 端末では、今ある内容より新しくしないと、別のタブに伝わらない。
+    toLocal: memos.filter(differsFrom(locals)).map(m => (locals.has(m.id)
+      ? { ...m, updatedAt: Math.max(m.updatedAt, locals.get(m.id).updatedAt + 1) } : m)),
     toRemote: memos.some(differsFrom(remotes)),
   };
 }
@@ -27,11 +36,12 @@ export function mergeAll(base, local, remote, now = Date.now()) {
 function mergeOne(base, local, remote, now) {
   if (!local) return [remote];
   if (!remote) return [local];
-  // 書き込みの重なりで古い内容に戻されたものは、変更とみなさない。
-  const theirs = base && remote.updatedAt < base.updatedAt ? base : remote;
+  const [theirs] = undoRollback(base ? [base] : [], [remote]);
   const [result, ...copies] = combine(base, local, theirs, now);
-  if (sameContent(result, local)) return [local, ...copies];
-  return [{ ...result, updatedAt: Math.max(result.updatedAt, local.updatedAt + 1) }, ...copies];
+  // ファイルと同じ内容なら、日時もファイルに合わせる。違えば、ファイルより新しい日時で書く。
+  if (sameContent(result, remote)) return [{ ...result, updatedAt: remote.updatedAt }, ...copies];
+  const updatedAt = Math.max(result.updatedAt, remote.updatedAt + 1, base?.updatedAt ?? 0);
+  return [{ ...result, updatedAt }, ...copies];
 }
 
 function combine(base, local, remote, now) {

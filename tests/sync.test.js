@@ -1,42 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createMemo, updateMemo, addItem, toggleItem } from '../js/memo.js';
-import { SyncError, encodeFile, decodeFile } from '../js/drive.js';
-import { createSync } from '../js/sync.js';
+import { createMemo, updateMemo, addItem, toggleItem, deleteMemo } from '../js/memo.js';
+import { SyncError, encodeFile } from '../js/drive.js';
+import { fakeDrive, device } from './fakes.js';
 
-// 2台で共有する、メモリ上のドライブ。beforeで通信の途中に割り込む。
-function fakeDrive() {
-  const drive = { files: [], trashed: [], writes: 0, before: async () => {}, next: 1 };
-  const step = (name, fn) => async (...args) => { await drive.before(name); return fn(...args); };
-  const get = id => drive.files.find(f => f.id === id);
-  drive.api = {
-    list: step('list', () => drive.files.map(({ id }) => ({ id }))),
-    read: step('read', id => get(id).text),
-    update: step('update', (id, text) => { get(id).text = text; drive.writes += 1; }),
-    create: step('create', text => { drive.files.push({ id: `f${drive.next++}`, text }); drive.writes += 1; }),
-    trash: step('trash', id => { drive.trashed.push(id); drive.files = drive.files.filter(f => f.id !== id); }),
-  };
-  drive.memos = () => decodeFile(drive.files[0].text);
-  return drive;
-}
-
-function device(drive, ...initial) {
-  const d = { memos: new Map(initial.map(m => [m.id, m])), base: new Map(), token: 'T', statuses: [] };
-  const put = (map, memos) => { for (const m of memos) map.set(m.id, m); };
-  d.save = memo => d.memos.set(memo.id, memo);
-  d.all = () => [...d.memos.values()];
-  d.last = () => d.statuses.at(-1);
-  d.sync = createSync({
-    auth: { token: () => d.token, forget: () => { d.token = null; } },
-    drive: drive.api,
-    getLocal: d.all,
-    applyLocal: async memos => put(d.memos, memos),
-    baseStore: { getAll: async () => [...d.base.values()], putMany: async memos => put(d.base, memos) },
-    onStatus: s => d.statuses.push(s),
-    lock: work => work(),
-  });
-  return d;
-}
 const names = m => m.items.map(i => `${i.name}${i.done ? '済' : ''}`);
 const once = (name, work) => {
   let done = false;
@@ -185,4 +152,59 @@ test('同期中に呼ばれたら、終わった後に一度だけ走る', async
   drive.before = async name => { if (name === 'list') lists += 1; };
   await Promise.all([pc.sync.run(), pc.sync.run(), pc.sync.run()]);
   assert.equal(lists, 2);
+});
+
+async function pair() {
+  const drive = fakeDrive();
+  const m = addItem(createMemo('shopping', 1000), '牛乳', 1001);
+  const [pc, phone] = [device(drive, m), device(drive)];
+  await pc.sync.run();
+  await phone.sync.run();
+  const rounds = async () => { for (const d of [pc, phone, pc, phone]) await d.sync.run(); };
+  return { drive, m, pc, phone, rounds };
+}
+
+test('PCの変更が届く前にスマホで削除しても、変更したメモが両方に残る', async () => {
+  const { m, pc, phone, rounds } = await pair();
+  pc.save(addItem(m, '卵', 2000));
+  phone.save(deleteMemo(m, 3000));
+  await phone.sync.run();
+  await rounds();
+  for (const d of [pc, phone]) assert.deepEqual(names(d.all()[0]), ['牛乳', '卵']);
+});
+
+test('スマホで消し込んで戻しても、PCで足した品目が消えない', async () => {
+  for (const syncBetween of [false, true]) {
+    const { m, pc, phone, rounds } = await pair();
+    pc.save(addItem(m, '卵', 2000));
+    phone.save(toggleItem(m, m.items[0].id, 3000));
+    if (syncBetween) await phone.sync.run();
+    phone.save(toggleItem(phone.all()[0], m.items[0].id, 3001));
+    await phone.sync.run();
+    await rounds();
+    for (const d of [pc, phone]) assert.deepEqual(names(d.all()[0]), ['牛乳', '卵']);
+  }
+});
+
+test('ゴミ箱から古いファイルを戻しても、新しい品目が消えない', async () => {
+  const { drive, m, pc, phone, rounds } = await pair();
+  const old = drive.files[0].text;
+  pc.save(addItem(m, '卵', 2000));
+  await rounds();
+  phone.save(addItem(phone.all()[0], '酢', 3000));
+  await phone.sync.run();
+  drive.files.unshift({ id: 'old', text: old });
+  await rounds();
+  assert.equal(drive.files.length, 1);
+  for (const d of [pc, phone]) assert.deepEqual(new Set(names(d.all()[0])), new Set(['牛乳', '卵', '酢']));
+});
+
+test('端末への保存に失敗したら、同期済みとして記録しない', async () => {
+  const { drive, pc } = await pair();
+  const before = new Map(pc.base);
+  pc.save(addItem(pc.all()[0], '卵', 2000));
+  pc.applyError = new Error('保存できない');
+  await pc.sync.run();
+  assert.equal(pc.last().state, 'error');
+  assert.deepEqual([pc.base, drive.memos()[0].items.length], [before, 1]);
 });

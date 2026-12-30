@@ -1,5 +1,5 @@
 // 端末のメモとドライブのファイルを同じ内容にする。
-import { mergeAll } from './merge.js';
+import { mergeAll, undoRollback } from './merge.js';
 import { encodeFile, decodeFile, SyncError } from './drive.js';
 
 const ATTEMPTS = 3;
@@ -58,8 +58,9 @@ export function createSync({ auth, drive, getLocal, applyLocal, baseStore, onSta
     const text = file && await drive.read(file.id);
     let remote = file ? decodeFile(text) : [];
     const base = await baseStore.getAll();
+    if (extras.length > 0) remote = undoRollback(base, remote);
     for (const { id } of extras) {
-      remote = mergeAll(base, remote, decodeFile(await drive.read(id))).memos;
+      remote = mergeAll(base, remote, undoRollback(base, decodeFile(await drive.read(id)))).memos;
     }
 
     // ここは await を挟まない。間に書かれた内容を、古い結果で上書きしないため。

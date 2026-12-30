@@ -4,6 +4,7 @@ import { isMemo } from './backup.js';
 const APP = 'memo-app-sync';
 const VERSION = 1;
 const NAME = 'memo-app-data.json';
+const TIMEOUT = 30 * 1000;
 const FILES = 'https://www.googleapis.com/drive/v3/files';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
 
@@ -39,7 +40,7 @@ export function createDrive({ getToken, fetch = globalThis.fetch.bind(globalThis
     let response;
     try {
       response = await fetch(url, {
-        ...options, cache: 'no-store', headers: { ...headers, Authorization: `Bearer ${token}` },
+        ...options, cache: 'no-store', signal: AbortSignal.timeout(TIMEOUT), headers: { ...headers, Authorization: `Bearer ${token}` },
       });
     } catch (error) {
       throw new SyncError('offline', error.message);

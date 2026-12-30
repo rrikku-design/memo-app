@@ -55,11 +55,11 @@ const draftOf = id => {
 };
 
 // 「追加」を押し忘れた品名を、品目として残す。
-function commitDraft(id) {
+function commitDraft(id, after = 0) {
   const text = draftOf(id);
   if (!text) return;
   keepDraft(localStorage, id, '');
-  if (memos.get(id)?.deletedAt === null) change(id, m => addItem(m, text));
+  if (memos.get(id)?.deletedAt === null) change(id, m => addItem(m, text, Math.max(Date.now(), after)));
 }
 
 // 別のタブなど、この画面の外で保存されたメモを取り込む。
@@ -71,7 +71,15 @@ function receive(incoming) {
 
 // メモを画面に反映する。入力中の欄は、値が変わったときだけ書き換える。
 function show(changed) {
-  for (const memo of changed) memos.set(memo.id, memo);
+  for (const memo of changed) {
+    if (memo.id === openId && memo.deletedAt !== null && draftOf(openId)) {
+      // 書きかけの品名があるメモは、削除より変更を優先して残す。
+      commitDraft(openId, memo.updatedAt + 1);
+      render();
+    } else {
+      memos.set(memo.id, memo);
+    }
+  }
   if (!openId) renderRows();
   else if (changed.some(m => m.id === openId)) refreshEditor(memos.get(openId));
 }
@@ -223,7 +231,7 @@ const isSyncOn = () => localStorage.getItem(SYNC_ON) !== null;
 const auth = createAuth({ storage: localStorage });
 const fromSync = new WeakSet(); // 同期で届いたメモ。保存しても、もう一度同期する必要はない
 let syncStatus = null;
-let syncTimer;
+let syncTimer = null; // 書いた内容がまだ同期を待っていれば、nullでない
 let baseStore;
 
 const openBase = () => {
@@ -236,14 +244,13 @@ const sync = createSync({
   drive: createDrive({ getToken: auth.token }),
   getLocal: () => [...memos.values()].filter(m => !unsaved.has(m.id)),
   async applyLocal(changed) {
-    if (changed.length === 0) return;
     for (const memo of changed) {
       fromSync.add(memo);
       saver.schedule(memo);
     }
     show(changed);
-    await saver.flush();
-    if (saver.unsaved().some(m => fromSync.has(m))) throw new Error('端末に保存できませんでした');
+    // 端末に残っていない内容を、同期済みとして扱わない。
+    if (!await saver.flush()) throw new Error('端末に保存できませんでした');
   },
   baseStore: {
     getAll: async () => (await openBase()).getAll(),
@@ -258,6 +265,7 @@ const sync = createSync({
 
 function syncNow() {
   clearTimeout(syncTimer);
+  syncTimer = null;
   if (saver && isSyncOn()) sync.run();
 }
 
@@ -441,7 +449,11 @@ function removeMemo(id) {
   goBack();
   showToast('削除しました', {
     actionLabel: '元に戻す',
-    onAction: () => { save(updateMemo(before, {})); render(); },
+    onAction: () => {
+      // 別の端末の変更ですでに復活していれば、新しい内容を残す。
+      if (memos.get(id).deletedAt !== null) save(updateMemo(before, {}, Math.max(Date.now(), memos.get(id).updatedAt + 1)));
+      render();
+    },
   });
 }
 
@@ -473,7 +485,9 @@ window.addEventListener('hashchange', event => {
 function saveBeforeHide() {
   if (!saver) return;
   keepUnsaved(localStorage, saver.unsaved());
+  const written = saver.unsaved().length > 0 || syncTimer !== null;
   saver.flush();
+  if (written) syncNow(); // 閉じる前に間に合えば、もう一方の端末にすぐ届く
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') saveBeforeHide();
