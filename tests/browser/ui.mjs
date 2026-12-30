@@ -238,3 +238,87 @@ test('一度開けば、サーバーが止まっていても開いて編集で�
   await reload();
   assert.equal(await page.run('document.querySelector("#body").value'), '編集');
 });
+
+test('「追加」を押さずに戻っても、品名が残る', async () => {
+  await newMemo('shopping');
+  await page.type('#item-name', '牛乳');
+  await back();
+  assert.match((await all('.row')).join(), /残り1件/);
+  await page.click('.row');
+  await page.until('!!document.querySelector("#item-name")');
+  assert.deepEqual(await all('.item-name'), ['牛乳']);
+  assert.equal(await page.run('document.querySelector("#item-name").value'), '');
+});
+
+test('品名の入力途中で閉じても、続きから書ける', async () => {
+  await newMemo('shopping');
+  await page.type('#item-name', 'ぎゅう');
+  await reload();
+  assert.deepEqual(await all('.item-name'), []);
+  assert.equal(await page.run('document.querySelector("#item-name").value'), 'ぎゅう');
+});
+
+test('入力途中で閉じ、一覧から開き直した場合は品目として残る', async () => {
+  await newMemo('shopping');
+  await page.type('#item-name', '牛乳');
+  await page.run('window.__old = true');
+  await page.send('Page.navigate', { url: 'about:blank' });
+  await page.send('Page.navigate', { url });
+  await page.until('!!document.querySelector(".row")');
+  assert.match((await all('.row')).join(), /残り1件/);
+});
+
+test('片付けを元に戻しても、入力途中の品名は消えない', async () => {
+  await newMemo('shopping');
+  await addItem('牛乳');
+  await page.click('.item input');
+  await page.click('#clear-done');
+  await page.type('#item-name', '卵');
+  await page.click('#toast button');
+  assert.deepEqual(await all('.item-name'), ['牛乳']);
+  assert.equal(await page.run('document.querySelector("#item-name").value'), '卵');
+});
+
+test('もう1つの画面での変更が伝わり、古い内容で上書きしない', async () => {
+  await newMemo('note');
+  await page.type('#body', '一行目');
+  await page.run('new Promise(r => setTimeout(r, 400))'); // 自動保存を待つ
+  await page.run(`new Promise(r => {
+    const f = document.createElement('iframe');
+    f.src = location.href; f.onload = r; document.body.append(f);
+  })`);
+  await page.until(`frames[0].document.querySelector('#body')?.value === '一行目'`);
+  await page.type('#body', '追記');
+  await page.until(`frames[0].document.querySelector('#body').value.includes('追記')`);
+  await page.run(`frames[0].document.querySelector('#pin').click()`);
+  await page.until(`document.querySelector('#pin').getAttribute('aria-pressed') === 'true'`);
+  assert.match(await page.run('document.querySelector("#body").value'), /追記/);
+  await page.click('#delete');
+  await page.until(`!!frames[0].document.querySelector('#list .empty')`);
+});
+
+test('隠れている間の変更は、画面に戻ったときに取り込む', async () => {
+  await newMemo('note');
+  await page.type('#title', '前');
+  await back();
+  await page.run('new Promise(r => setTimeout(r, 400))');
+  await page.run(`new Promise(resolve => {
+    const open = indexedDB.open('memo-app', 1);
+    open.onsuccess = () => {
+      const tx = open.result.transaction('memos', 'readwrite');
+      const all = tx.objectStore('memos').getAll();
+      all.onsuccess = () => tx.objectStore('memos').put({ ...all.result[0], title: '後', updatedAt: Date.now() + 1000 });
+      tx.oncomplete = resolve;
+    };
+  })`);
+  await page.run(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await page.until(`document.querySelector('.row').innerText === '後'`);
+});
+
+test('容量以外の理由で保存できないときは、開き直すよう案内する', async () => {
+  await newMemo('note');
+  await page.run(`IDBObjectStore.prototype.put = () => { throw new DOMException('x', 'UnknownError'); }`);
+  await page.type('#title', 'a');
+  await page.until(`document.querySelector('#banner').innerText.includes('開き直して')`);
+  assert.doesNotMatch(await text('#banner'), /空き容量/);
+});

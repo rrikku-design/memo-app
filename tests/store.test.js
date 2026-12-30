@@ -17,3 +17,20 @@ test('1件でも書けなければ全体を取り消し、失敗を知らせる'
   await assert.rejects(s.putMany([createMemo('note', 1), { title: 'idなし' }]));
   assert.deepEqual(await s.getAll(), []);
 });
+
+test('接続が切れても、つなぎ直して保存と読み出しを続ける', async t => {
+  const opened = [];
+  const original = indexedDB.open;
+  t.after(() => { indexedDB.open = original; });
+  indexedDB.open = function (...args) {
+    const request = original.apply(this, args);
+    request.addEventListener('success', () => opened.push(request.result));
+    return request;
+  };
+  const s = await openStore('t3');
+  const m = createMemo('note', 1);
+  opened.at(-1).close();
+  await s.putMany([m]);
+  opened.at(-1).close();
+  assert.deepEqual(await s.getAll(), [m]);
+});

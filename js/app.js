@@ -6,7 +6,7 @@ import {
 import { openStore } from './store.js';
 import { exportBackup, parseBackup, mergeBackup } from './backup.js';
 import { createSaver } from './saver.js';
-import { keepUnsaved, readUnsaved } from './rescue.js';
+import { keepUnsaved, readUnsaved, dropSaved, keepDraft, readDraft } from './rescue.js';
 
 const $ = selector => document.querySelector(selector);
 const main = $('#main');
@@ -21,6 +21,7 @@ const unsaved = new Set(); // まだ何も書かれていない新規メモのid
 const view = { filter: 'all', query: '' };
 let openId = null;
 let openedFromList = false;
+const channel = new BroadcastChannel('memo-app');
 let store;
 let saver;
 
@@ -45,7 +46,42 @@ function save(memo) {
 
 const change = (id, fn) => save(fn(memos.get(id)));
 
+const draftOf = id => {
+  const draft = readDraft(localStorage);
+  return draft?.id === id ? draft.text : '';
+};
+
+// 「追加」を押し忘れた品名を、品目として残す。
+function commitDraft(id) {
+  const text = draftOf(id);
+  if (!text) return;
+  keepDraft(localStorage, id, '');
+  if (memos.get(id)?.deletedAt === null) change(id, m => addItem(m, text));
+}
+
+// 別のタブなど、この画面の外で保存されたメモを取り込む。
+function receive(incoming) {
+  const newer = incoming.filter(m => !memos.has(m.id) || m.updatedAt > memos.get(m.id).updatedAt);
+  if (newer.length === 0) return;
+  for (const memo of newer) memos.set(memo.id, memo);
+  if (!openId) renderRows();
+  else if (newer.some(m => m.id === openId)) refreshEditor(memos.get(openId));
+}
+
+async function catchUp() {
+  try {
+    receive(await store.getAll());
+  } catch {
+    return; // 読めなければ今の内容のまま続け、次の保存で知らせる。
+  }
+  for (const memo of readUnsaved(localStorage, [...memos.values()])) {
+    receive([memo]);
+    saver.schedule(memo);
+  }
+}
+
 function leave(id) {
+  commitDraft(id);
   const memo = memos.get(id);
   if (memo && memo.deletedAt === null && isEmpty(memo)) {
     if (unsaved.delete(id)) memos.delete(id);
@@ -158,6 +194,7 @@ importFile.addEventListener('change', async () => {
     await saver.flush();
     const changed = mergeBackup([...memos.values()], incoming);
     await store.putMany(changed);
+    channel.postMessage(changed);
     for (const memo of changed) memos.set(memo.id, memo);
     render();
     showToast(`${changed.length}件を取り込みました`);
@@ -197,6 +234,18 @@ function renderEditor(memo) {
   else renderShopping(memo);
 }
 
+// 書きかけの入力欄を作り直さずに、内容だけを更新する。
+function refreshEditor(memo) {
+  if (memo.deletedAt !== null) {
+    render();
+    return;
+  }
+  $('#title').value = memo.title;
+  $('#pin').setAttribute('aria-pressed', memo.pinned);
+  if (memo.type === 'note') $('#body').value = memo.body;
+  else renderItems(memo.id);
+}
+
 function renderBody({ id, body }) {
   main.append(el('textarea', {
     id: 'body', placeholder: '本文', value: body, 'aria-label': '本文',
@@ -207,6 +256,11 @@ function renderBody({ id, body }) {
 function renderShopping({ id }) {
   const input = el('input', {
     id: 'item-name', type: 'text', placeholder: '品名を追加', enterKeyHint: 'done', autocomplete: 'off', 'aria-label': '品名を追加',
+    value: draftOf(id),
+    oninput: () => {
+      keepDraft(localStorage, id, input.value);
+      if (unsaved.has(id) && input.value.trim()) save(memos.get(id));
+    },
     onkeydown: e => {
       // 変換を確定するEnterは無視する。Safariは変換中の印を付けず、keyCode 229で知らせる。
       if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) add();
@@ -215,6 +269,7 @@ function renderShopping({ id }) {
   const add = () => {
     if (input.value.trim()) change(id, m => addItem(m, input.value));
     input.value = '';
+    keepDraft(localStorage, id, '');
     input.focus();
     renderItems(id);
   };
@@ -266,6 +321,7 @@ function tidy(id) {
 }
 
 function removeMemo(id) {
+  commitDraft(id);
   const before = memos.get(id);
   if (unsaved.has(id)) {
     goBack();
@@ -311,6 +367,7 @@ function saveBeforeHide() {
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') saveBeforeHide();
+  else if (saver) catchUp();
 });
 window.addEventListener('pagehide', saveBeforeHide);
 
@@ -323,13 +380,21 @@ async function start() {
     return;
   }
   saver = createSaver(store.putMany, {
-    onError: () => showBanner('保存できませんでした。空き容量を確認してください'),
-    onSaved: () => {
+    onError: error => showBanner(error?.name === 'QuotaExceededError'
+      ? '保存できませんでした。空き容量を確認してください'
+      : '保存できませんでした。アプリを開き直してください'),
+    onSaved: saved => {
       banner.hidden = true;
-      keepUnsaved(localStorage, saver.unsaved());
+      dropSaved(localStorage, saved);
+      channel.postMessage(saved);
     },
   });
+  dropSaved(localStorage, [...memos.values()]);
   for (const memo of readUnsaved(localStorage, [...memos.values()])) save(memo);
+  // 書きかけの品名は、同じメモを開いていれば入力欄に戻し、それ以外は品目にする。
+  const draft = readDraft(localStorage);
+  if (draft && !location.hash.endsWith(draft.id)) commitDraft(draft.id);
+  channel.onmessage = event => receive(event.data);
   render();
 }
 
