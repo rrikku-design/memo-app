@@ -2,18 +2,21 @@
 
 export function createSaver(putMany, { delay = 300, onError = () => {}, onSaved = () => {} } = {}) {
   let pending = new Map();
+  let writing = new Map();
   let timer = null;
   let queue = Promise.resolve();
 
   async function write() {
     if (pending.size === 0) return;
-    const batch = pending;
+    writing = pending;
     pending = new Map();
     try {
-      await putMany([...batch.values()]);
+      await putMany([...writing.values()]);
+      writing = new Map();
     } catch (error) {
       // 保存中に入った新しい内容を優先する。
-      pending = new Map([...batch, ...pending]);
+      pending = new Map([...writing, ...pending]);
+      writing = new Map();
       onError(error);
       return;
     }
@@ -32,5 +35,7 @@ export function createSaver(putMany, { delay = 300, onError = () => {}, onSaved 
     timer = setTimeout(flush, delay);
   }
 
-  return { schedule, flush };
+  const unsaved = () => [...new Map([...writing, ...pending]).values()];
+
+  return { schedule, flush, unsaved };
 }

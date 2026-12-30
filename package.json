@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test"
+    "test": "node --test \"tests/*.test.js\"",
+    "test:ui": "node --test tests/browser/ui.mjs",
+    "start": "node tools/serve.mjs"
   },
   "devDependencies": {
     "fake-indexeddb": "^6.2.9"

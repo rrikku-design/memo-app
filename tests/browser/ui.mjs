@@ -1,0 +1,184 @@
+// 実物のブラウザで画面を確かめる: npm run test:ui
+import { test, before, after, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { serve } from '../../tools/serve.mjs';
+import { launch } from './chrome.mjs';
+
+let server, page, url;
+const text = selector => page.run(`document.querySelector(${JSON.stringify(selector)})?.innerText ?? ''`);
+const all = selector => page.run(`[...document.querySelectorAll(${JSON.stringify(selector)})].map(e => e.innerText.trim())`);
+const reload = async () => {
+  await page.run('window.__old = true');
+  await page.send('Page.reload');
+  await page.until('!window.__old && !!document.querySelector("#main > *")');
+};
+const back = async () => { await page.click('.back'); await page.until('!!document.querySelector("#list")'); };
+const newMemo = async type => { await page.click('#new'); await page.click(`#new-${type}`); await page.until('!!document.querySelector("#title")'); };
+const addItem = async name => { await page.type('#item-name', name); await page.enter(); };
+
+before(async () => {
+  page = await launch();
+});
+after(() => page?.close());
+beforeEach(async () => {
+  await page.size(390, 844);
+  // ポートを毎回変え、前のテストの保存内容が残らないようにする。
+  server = await serve(0);
+  url = `http://localhost:${server.address().port}/`;
+  page.errors.length = 0;
+  await page.send('Page.navigate', { url });
+  await page.until('!!document.querySelector("#list")');
+});
+afterEach(() => {
+  server.close();
+  server.closeAllConnections();
+  assert.deepEqual(page.errors, []);
+});
+
+test('最初は空の案内が出る', async () => {
+  assert.match(await text('#list'), /メモはまだありません/);
+});
+
+test('文章メモを書いて戻ると一覧に出て、入力直後の再読み込みでも残る', async () => {
+  await newMemo('note');
+  await page.type('#title', 'Wi-Fiの設定');
+  await page.type('#body', '合言葉は1234');
+  await reload();
+  assert.equal(await page.run('document.querySelector("#body").value'), '合言葉は1234');
+  await back();
+  assert.deepEqual(await all('.row'), ['Wi-Fiの設定']);
+});
+
+test('買い物メモの追加、消し込み、残り件数、片付け、元に戻す', async () => {
+  await newMemo('shopping');
+  await page.type('#title', 'スーパー');
+  await addItem('牛乳');
+  await addItem('卵');
+  await page.type('#item-name', '食パン');
+  await page.click('#add-item');
+  assert.deepEqual(await all('.item-name'), ['牛乳', '卵', '食パン']);
+  assert.equal(await page.run('document.activeElement.id'), 'item-name');
+  await page.click('.item input');
+  await page.click('#clear-done');
+  assert.deepEqual(await all('.item-name'), ['卵', '食パン']);
+  await page.click('#toast button');
+  assert.deepEqual(await all('.item-name'), ['牛乳', '卵', '食パン']);
+  await page.click('.item:last-child .remove');
+  await back();
+  assert.match((await all('.row'))[0], /スーパー\s*\(残り1件\)/);
+});
+
+test('片付けの後に足した品目は、元に戻しても消えない', async () => {
+  await newMemo('shopping');
+  await addItem('牛乳');
+  await page.click('.item input');
+  await page.click('#clear-done');
+  await addItem('卵');
+  await page.click('#toast button');
+  assert.deepEqual(await all('.item-name'), ['牛乳', '卵']);
+});
+
+test('日本語変換を確定するEnterでは追加しない', async () => {
+  await newMemo('shopping');
+  await page.type('#item-name', 'ぎゅうにゅう');
+  // Chromeは変換中の印、SafariはkeyCode 229で知らせる。
+  await page.run(`for (const init of [{ isComposing: true }, { keyCode: 229 }])
+    document.querySelector('#item-name').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, ...init }))`);
+  assert.deepEqual(await all('.item-name'), []);
+  await page.enter();
+  assert.deepEqual(await all('.item-name'), ['ぎゅうにゅう']);
+});
+
+test('タグのような文字もそのまま表示する', async () => {
+  await newMemo('note');
+  await page.type('#title', '<b>太字</b>');
+  await back();
+  assert.deepEqual(await all('.row'), ['<b>太字</b>']);
+});
+
+test('検索、切り替え、ピン留め', async () => {
+  await newMemo('note');
+  await page.type('#title', '引っ越し');
+  await page.click('#pin');
+  await back();
+  await newMemo('shopping');
+  await addItem('ミルク');
+  await back();
+  const rows = await all('.row');
+  assert.match(rows[0], /📌.*引っ越し/s);
+  await page.click('[data-filter=shopping]');
+  assert.equal((await all('.row')).length, 1);
+  await page.click('[data-filter=all]');
+  await page.type('#search', 'ﾐﾙｸ');
+  assert.match((await all('.row')).join(), /^🛒\s*無題/);
+  await page.type('#search', 'zzz');
+  assert.match(await text('#list'), /見つかりませんでした/);
+});
+
+test('削除して元に戻せる。戻さなければ再読み込み後も消えたまま', async () => {
+  await newMemo('note');
+  await page.type('#title', '消す');
+  await page.click('#delete');
+  await page.until('!!document.querySelector("#list")');
+  assert.deepEqual(await all('.row'), []);
+  await page.click('#toast button');
+  assert.deepEqual(await all('.row'), ['消す']);
+  await page.click('.row');
+  await page.click('#delete');
+  await page.until('!!document.querySelector("#list")');
+  await reload();
+  assert.deepEqual(await all('.row'), []);
+});
+
+test('空の新規メモと、空にしたメモは残らない', async () => {
+  await newMemo('note');
+  await back();
+  assert.deepEqual(await all('.row'), []);
+  await newMemo('note');
+  await page.type('#title', 'a');
+  await back();
+  await page.click('.row');
+  await page.until('!!document.querySelector("#title")');
+  await page.run(`const t = document.querySelector('#title'); t.value = ''; t.dispatchEvent(new Event('input'))`);
+  await back();
+  assert.deepEqual(await all('.row'), []);
+  await reload();
+  assert.deepEqual(await all('.row'), []);
+});
+
+test('端末の「戻る」で一覧に戻る', async () => {
+  await newMemo('note');
+  await page.type('#title', 'a');
+  await page.run('history.back()');
+  await page.until('!!document.querySelector("#list")');
+  assert.deepEqual(await all('.row'), ['a']);
+});
+
+test('保存に失敗したら知らせ続け、成功したら消す', async () => {
+  await newMemo('note');
+  await page.run(`window.__put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = () => { throw new DOMException('full', 'QuotaExceededError'); }`);
+  await page.type('#title', 'a');
+  await page.until(`document.querySelector('#banner').innerText.includes('保存できませんでした')`);
+  await page.run('IDBObjectStore.prototype.put = window.__put');
+  await page.type('#title', 'b');
+  await page.until(`document.querySelector('#banner').hidden`);
+  await reload();
+  assert.equal(await page.run('document.querySelector("#title").value'), 'ab');
+});
+
+test('長い文字でも、スマホとPCの幅で横にはみ出さない', async () => {
+  const fits = () => page.run('document.documentElement.scrollWidth <= innerWidth');
+  await newMemo('shopping');
+  await page.type('#title', 'a'.repeat(200));
+  await addItem('b'.repeat(200));
+  for (const width of [320, 390, 1280]) {
+    await page.size(width, 800);
+    assert.ok(await fits(), `編集 ${width}`);
+  }
+  await back();
+  for (const width of [320, 390, 1280]) {
+    await page.size(width, 800);
+    assert.ok(await fits(), `一覧 ${width}`);
+  }
+});

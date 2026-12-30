@@ -70,3 +70,17 @@ test('保存は同時に走らず、flushは後から入った内容の保存ま
   await s.flush();
   assert.deepEqual(saved, ['1', '2']);
 });
+
+test('まだ保存できていない内容を、保存中のものも含めて取り出せる', async () => {
+  let finish;
+  const s = createSaver(() => new Promise(r => { finish = r; }), { delay: 10000 });
+  s.schedule({ id: 'a', title: '1' });
+  s.schedule({ id: 'b', title: '1' });
+  const first = s.flush();
+  await Promise.resolve();
+  s.schedule({ id: 'a', title: '2' });
+  assert.deepEqual(s.unsaved(), [{ id: 'a', title: '2' }, { id: 'b', title: '1' }]);
+  finish();
+  await first;
+  assert.deepEqual(s.unsaved(), [{ id: 'a', title: '2' }]);
+});
