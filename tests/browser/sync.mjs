@@ -14,6 +14,13 @@ const open = async i => {
 };
 const status = text => page.until(`document.querySelector('#sync').innerText.includes(${JSON.stringify(text)})`);
 const connect = async () => { await page.click('#menu'); await page.click('#sync-connect'); await status('同期済み'); };
+const driveHas = async check => {
+  for (let i = 0; i < 40; i += 1) {
+    if (google.files.length && check(google.memos())) return;
+    await page.run('new Promise(r => setTimeout(r, 150))');
+  }
+  assert.fail(`ドライブに届かない: ${google.files[0]?.text}`);
+};
 const comeBack = () => page.run(`document.dispatchEvent(new Event('visibilitychange'))`);
 const newMemo = async type => { await page.click('#new'); await page.click(`#new-${type}`); await page.until('!!document.querySelector("#title")'); };
 const back = async () => { await page.click('.back'); await page.until('!!document.querySelector("#list")'); };
@@ -59,8 +66,7 @@ test('PCで書いた買い物メモがスマホに届き、消し込みがPCに�
   await back();
   await page.run('new Promise(r => setTimeout(r, 400))');
   await comeBack();
-  await page.until(`document.querySelector('#sync').innerText.includes('同期済み')`);
-  assert.equal(google.memos()[0].items[0].done, true);
+  await driveHas(([m]) => m.items[0].done);
   await open(PC);
   await page.until(`document.querySelector('.row')?.innerText.includes('残り0件')`);
 });
@@ -69,8 +75,7 @@ test('書いた後、何も押さなくても数秒でドライブに入る', as
   await connect();
   await newMemo('note');
   await page.type('#title', '自動');
-  for (let i = 0; i < 25 && google.memos().length === 0; i += 1) await page.run('new Promise(r => setTimeout(r, 200))');
-  assert.equal(google.memos()[0]?.title, '自動');
+  await driveHas(([m]) => m?.title === '自動');
 });
 
 test('入力中に同期されても、本文、カーソル、フォーカスは変わらない', async () => {
@@ -79,7 +84,7 @@ test('入力中に同期されても、本文、カーソル、フォーカス�
   await page.type('#body', 'あいう');
   await comeBack();
   await page.until(`document.querySelector('#body').value === 'あいう'`);
-  for (let i = 0; i < 25 && google.memos().length === 0; i += 1) await page.run('new Promise(r => setTimeout(r, 200))');
+  await driveHas(([m]) => m?.body === 'あいう');
   await page.type('#body', 'えお');
   await page.run(`document.querySelector('#body').setSelectionRange(2, 2)`);
   google.edit(m => ({ ...m, title: '別の端末', updatedAt: m.updatedAt + 1 }));
