@@ -15,7 +15,8 @@ export function createMemo(type, now = Date.now()) {
 }
 
 export function updateMemo(memo, changes, now = Date.now()) {
-  return { ...memo, ...changes, updatedAt: now };
+  // 端末の時計が戻っても、変更は必ず元より新しくする。同期で新旧を見分けるため。
+  return { ...memo, ...changes, updatedAt: Math.max(now, memo.updatedAt + 1) };
 }
 
 export function addItem(memo, name, now) {

@@ -70,3 +70,7 @@ test('品名も検索し、大文字小文字と全角半角を区別しない',
   assert.deepEqual(listMemos([s, w], { query: '合言葉' }), [w]);
   assert.deepEqual(listMemos([s, w], { filter: 'shopping' }), [s]);
 });
+
+test('時計が戻っても更新日時は進む', () => {
+  assert.equal(updateMemo(createMemo('note', 10), {}, 5).updatedAt, 11);
+});
